@@ -478,7 +478,7 @@
         </div>
 
         <div class="form-group" id="groupDateFinCredit" style="display: none;">
-          <label>Date de fin du crédit (Mois / Année)</label>
+          <label>Date de fin (Mois / Année) — facultatif</label>
           <input type="month" id="dateFinCredit" class="form-control">
         </div>
 
@@ -492,7 +492,7 @@
             <input type="checkbox" id="isPrevision"> Opération prévisionnelle
           </label>
           <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size:0.85rem;">
-            <input type="checkbox" id="isChargeFixe"> Définir comme Charge Fixe Récurrente
+            <input type="checkbox" id="isChargeFixe" onchange="toggleDateFinCredit()"> Définir comme Charge Fixe Récurrente
           </label>
           <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size:0.85rem;">
             <input type="checkbox" id="isHorsMoyenne"> Exceptionnelle (exclue de la moyenne)
@@ -808,7 +808,7 @@
 
     function toggleDateFinCredit() {
       const cat = document.getElementById('catOp').value;
-      const displayStyle = cat.includes("Logement") ? 'block' : 'none';
+      const displayStyle = (cat.includes("Logement") || document.getElementById('isChargeFixe').checked) ? 'block' : 'none';
       document.getElementById('groupDateFinCredit').style.display = displayStyle;
     }
 
@@ -977,6 +977,7 @@
         ensureObjectif();
         setSyncStatus('green');
         afficherDonnees();
+        setTimeout(verifierFinsDeCharges, 300);
       } catch (e) {
         setSyncStatus('red');
         console.error(e);
@@ -1219,6 +1220,43 @@
       box.classList.toggle('negatif', soldeEstime < 0);
     }
 
+    // ===== FIN DE CHARGE FIXE : affichage et alerte =====
+    function moisCourant() {
+      const n = new Date();
+      return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`;
+    }
+    function statutFin(cf) {
+      if (!cf || !cf.dateFinCredit) return null;
+      const m = moisCourant();
+      if (cf.dateFinCredit < m) return 'terminee';
+      if (cf.dateFinCredit === m) return 'dernier';
+      return 'encours';
+    }
+    function htmlFinCharge(cf) {
+      if (!cf.dateFinCredit) return '';
+      const s = statutFin(cf), d = formatMonthYear(cf.dateFinCredit);
+      if (s === 'terminee') return `<span class="op-credit-end" style="color:var(--red);">⛔ Terminée (fin ${d}) — à supprimer</span>`;
+      if (s === 'dernier') return `<span class="op-credit-end">⚠️ Dernière échéance ce mois-ci (${d})</span>`;
+      return `<span class="op-credit-end">🗓️ Fin : ${d}</span>`;
+    }
+    // Alerte une seule fois par charge et par étape (dernier mois, puis terminée)
+    function verifierFinsDeCharges() {
+      let deja = [];
+      try { deja = JSON.parse(localStorage.getItem('fins_alertees') || '[]'); } catch (e) { deja = []; }
+      const nouvelles = [];
+      (rawData.chargesFixes || []).forEach(cf => {
+        const s = statutFin(cf);
+        if (s !== 'terminee' && s !== 'dernier') return;
+        const cle = `${cf.id}|${cf.dateFinCredit}|${s}`;
+        if (!deja.includes(cle)) nouvelles.push({ cf, s, cle });
+      });
+      if (!nouvelles.length) return;
+      const lignes = nouvelles.map(({ cf, s }) =>
+        `• ${cf.description} — ${s === 'terminee' ? 'terminée' : 'dernière échéance ce mois-ci'} (fin ${formatMonthYear(cf.dateFinCredit)})`);
+      localStorage.setItem('fins_alertees', JSON.stringify(deja.concat(nouvelles.map(n => n.cle))));
+      alert("⏰ Fin de charge fixe\n\n" + lignes.join("\n") + "\n\nPense à la modifier ou à la supprimer.");
+    }
+
     function afficherChargesFixes() {
       let charges = rawData.chargesFixes || [];
       const searchQuery = document.getElementById('searchInput').value.toLowerCase();
@@ -1231,7 +1269,7 @@
       charges.forEach(cf => {
         const icon = (cf.categorie || "📦").split(' ')[0];
         const estSalaire = cf.categorie.includes("Salaire") || cf.type === "credit";
-        const finCreditHtml = cf.dateFinCredit ? `<span class="op-credit-end">🗓️ Fin : ${formatMonthYear(cf.dateFinCredit)}</span>` : '';
+        const finCreditHtml = htmlFinCharge(cf);
         
         html += `
           <div class="operation-wrapper">
