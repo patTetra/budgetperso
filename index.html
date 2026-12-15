@@ -460,7 +460,7 @@
 
         <div class="form-group">
           <label>Description</label>
-          <input type="text" id="descOp" class="form-control" placeholder="ex: Prêt maison, Courses..." required>
+          <input type="text" id="descOp" class="form-control" placeholder="ex: Prêt maison, Courses..." required oninput="suggererVersementLivret()">
         </div>
 
         <div class="form-group">
@@ -480,6 +480,12 @@
         <div class="form-group" id="groupDateFinCredit" style="display: none;">
           <label>Date de fin (Mois / Année) — facultatif</label>
           <input type="month" id="dateFinCredit" class="form-control">
+        </div>
+
+        <div class="form-group" id="groupVersementLivretFixe" style="display:none;">
+          <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size:0.85rem;">
+            <input type="checkbox" id="isVersementLivretFixe"> 🐷 Verser aussi ce montant sur le Livret à la validation
+          </label>
         </div>
 
         <div class="form-group" id="groupDate">
@@ -798,6 +804,7 @@
       document.getElementById('btnTypeDebit').className = `type-btn debit ${type === 'debit' ? 'active' : ''}`;
       document.getElementById('btnTypeCredit').className = `type-btn credit ${type === 'credit' ? 'active' : ''}`;
       toggleVersementEpargne();
+      toggleVersementLivretFixe();
     }
 
     function toggleVersementEpargne() {
@@ -810,6 +817,19 @@
       const cat = document.getElementById('catOp').value;
       const displayStyle = (cat.includes("Logement") || document.getElementById('isChargeFixe').checked) ? 'block' : 'none';
       document.getElementById('groupDateFinCredit').style.display = displayStyle;
+      toggleVersementLivretFixe();
+    }
+
+    function toggleVersementLivretFixe() {
+      const visible = document.getElementById('isChargeFixe').checked && currentType === 'debit';
+      document.getElementById('groupVersementLivretFixe').style.display = visible ? 'block' : 'none';
+    }
+
+    // Nouvelle charge fixe nommée « Épargne… » : case cochée d'office (modifiable)
+    function suggererVersementLivret() {
+      if (!document.getElementById('isChargeFixe').checked || document.getElementById('editOpId').value) return;
+      const nom = document.getElementById('descOp').value.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      if (nom.startsWith('epargne')) document.getElementById('isVersementLivretFixe').checked = true;
     }
 
     function formatMonthYear(ym) {
@@ -841,6 +861,7 @@
       document.getElementById('isPrevision').checked = false;
       document.getElementById('isChargeFixe').checked = activeAccountView === 'fixes';
       document.getElementById('isVersementEpargne').checked = true;
+      document.getElementById('isVersementLivretFixe').checked = false;
       document.getElementById('isHorsMoyenne').checked = false;
       
       const isFixes = activeAccountView === 'fixes';
@@ -871,6 +892,7 @@
       document.getElementById('dateFinCredit').value = op.dateFinCredit || "";
       document.getElementById('isPrevision').checked = !!op.isPrevision;
       document.getElementById('isChargeFixe').checked = false;
+      document.getElementById('isVersementLivretFixe').checked = false;
       document.getElementById('isHorsMoyenne').checked = !!op.horsMoyenne;
       
       document.getElementById('groupDate').style.display = 'block';
@@ -895,6 +917,7 @@
       document.getElementById('catOp').value = cf.categorie || "📦 Autre";
       document.getElementById('dateFinCredit').value = cf.dateFinCredit || "";
       document.getElementById('isChargeFixe').checked = true;
+      document.getElementById('isVersementLivretFixe').checked = estChargeEpargne(cf);
 
       document.getElementById('groupDate').style.display = 'none';
       document.getElementById('groupCompte').style.display = 'none';
@@ -1279,6 +1302,7 @@
                 <div class="op-info">
                   <span class="op-desc">${cf.description}</span>
                   ${finCreditHtml}
+                  ${estChargeEpargne(cf) ? '<span class="op-credit-end" style="color:var(--text-muted);">🐷 Versée sur le livret</span>' : ''}
                   ${cf.valideCeMois ? 
                     `<span style="font-size:0.65rem; color:var(--green); font-weight:bold;">✅ Passé ce mois 
                        <button type="button" style="margin-left:6px; font-size:0.65rem; background:none; border:none; color:var(--red); text-decoration:underline; cursor:pointer;" onclick="event.stopPropagation(); annulerValidationFixe('${cf.id}')">(Annuler)</button>
@@ -1482,10 +1506,12 @@
       await pushToGitHub(`Virement ${versLivret ? 'courant ➜ livret' : 'livret ➜ courant'} : ${montant} €`);
     }
 
-    // Charge fixe dont le nom commence par « Épargne » : créditée sur le livret à la validation
+    // Charge fixe versée sur le livret à la validation : case « Verser sur le Livret »
+    // (anciennes charges sans la case : règle historique, nom commençant par « Épargne »)
     function estChargeEpargne(cf) {
-      return cf.type === 'debit' &&
-        String(cf.description || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().startsWith('epargne');
+      if (cf.type !== 'debit') return false;
+      if (typeof cf.versementLivret === 'boolean') return cf.versementLivret;
+      return String(cf.description || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().startsWith('epargne');
     }
 
     async function validerChargeFixe(id) {
@@ -1751,7 +1777,10 @@
 
       if (isFixe) {
         itemData.valideCeMois = false;
+        itemData.versementLivret = currentType === 'debit' && document.getElementById('isVersementLivretFixe').checked;
         if (editId) {
+          const ancien = rawData.chargesFixes.find(c => c.id === editId);
+          if (ancien) itemData.valideCeMois = !!ancien.valideCeMois;
           const idx = rawData.chargesFixes.findIndex(c => c.id === editId);
           if (idx !== -1) rawData.chargesFixes[idx] = itemData;
         } else {
